@@ -114,3 +114,56 @@ impl Attester for SnpAttester {
         Ok(InitDataResult::Ok)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use sev::firmware::host::TcbVersion;
+
+    /// Parses the raw report like `get_evidence` does, and returns the evidence
+    /// as it is sent to the verifier.
+    fn evidence_of(report: &AttestationReport) -> serde_json::Value {
+        let report_bytes = report.to_bytes().unwrap();
+        let evidence = SnpEvidence {
+            attestation_report: AttestationReport::from_bytes(&report_bytes).unwrap(),
+            cert_chain: None,
+        };
+
+        serde_json::to_value(&evidence).unwrap()
+    }
+
+    /// A Venice processor (family 1Ah, model 50h) reports a version 6 report,
+    /// and neither a boot loader nor a microcode SVN in the TCB.
+    #[test]
+    fn test_venice_evidence() {
+        let evidence = evidence_of(&AttestationReport {
+            version: 6,
+            cpuid_fam_id: Some(0x1A),
+            cpuid_mod_id: Some(0x50),
+            reported_tcb: TcbVersion::new(Some(5), None, 1, 8, None),
+            ..Default::default()
+        });
+
+        let report = &evidence["attestation_report"];
+        assert_eq!(report["version"], 6);
+        assert_eq!(report["cpuid_fam_id"], 0x1A);
+        assert_eq!(report["cpuid_mod_id"], 0x50);
+        assert_eq!(
+            report["reported_tcb"],
+            json!({
+                "fmc": 5,
+                "bootloader": null,
+                "tee": 1,
+                "snp": 8,
+                "microcode": null,
+            })
+        );
+
+        // The extended TCB versions are only reported by Venice
+        for etcb in ["current_etcb", "launch_etcb", "committed_etcb"] {
+            assert!(report[etcb].is_object(), "{etcb} is missing");
+        }
+        assert!(evidence["cert_chain"].is_null());
+    }
+}
